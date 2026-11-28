@@ -1,5 +1,9 @@
 # XUnity.AutoTranslator.Plugin.LlmTranslateOffline
 
+A translation endpoint for XUnity.AutoTranslator that uses a locally-hosted LLM server instead of a cloud service.
+
+## Description
+
 A translation endpoint plugin for [XUnity.AutoTranslator](https://github.com/bbepis/XUnity.AutoTranslator)
 that sends in-game text to a **locally-hosted**, OpenAI-compatible chat-completions
 server for translation — [LM Studio](https://lmstudio.ai/), [Ollama](https://ollama.com/)
@@ -24,21 +28,29 @@ only to a server you run yourself.
   endpoint/model, number of alternatives configured), so you can confirm the plugin
   actually started without needing to trigger a translation first
 
-## Requirements
+## Dependencies
+
+**Runtime**
 
 - A game already modded with [BepInEx](https://github.com/BepInEx/BepInEx) and
   [XUnity.AutoTranslator](https://github.com/bbepis/XUnity.AutoTranslator)
-- [LM Studio](https://lmstudio.ai/) or [Ollama](https://ollama.com/) running locally
-  with a model loaded and its OpenAI-compatible API server enabled
+- [LM Studio](https://lmstudio.ai/) or [Ollama](https://ollama.com/) (or another
+  OpenAI-compatible server) running locally with a model loaded and its API server enabled
+
+**Build**
+
+- The [.NET SDK](https://dotnet.microsoft.com/download) (CI builds with 8.0). The project
+  targets .NET Framework 4.7.2 and references the XUnity DLLs shipped in `libs/`; no other
+  packages are needed.
 
 ## Installation
 
 1. Download the latest release zip from the [Releases](../../releases) page.
-2. Copy `LlmTranslateOffline.dll` into:
+2. Copy `XUnity.AutoTranslator.Plugin.LlmTranslateOffline.dll` into:
    ```
    BepInEx/plugins/XUnity.AutoTranslator/Translators/
    ```
-3. Copy the example config into:
+3. Copy `LlmTranslateOffline.example.yaml` (from the release zip) to:
    ```
    BepInEx/config/LlmTranslateOffline.yaml
    ```
@@ -51,7 +63,30 @@ only to a server you run yourself.
 5. Edit `BepInEx/config/LlmTranslateOffline.yaml` to point at your LM Studio/Ollama
    server, model, and API key, then launch the game.
 
-## Configuration
+## Building from source
+
+Install the .NET SDK (see Dependencies), then from a clean clone (works on Linux, macOS
+and Windows):
+
+```sh
+git clone https://github.com/krakerz/XUnity.AutoTranslator.Plugin.LlmTranslateOffline
+cd XUnity.AutoTranslator.Plugin.LlmTranslateOffline
+dotnet build -c Release
+```
+
+The output DLL is written to `bin/Release/XUnity.AutoTranslator.Plugin.LlmTranslateOffline.dll`.
+
+## Usage
+
+Install as above, start your local server, set `Endpoint=LlmTranslateOffline` and launch the
+game. A minimal `BepInEx/config/LlmTranslateOffline.yaml` for LM Studio:
+
+```yaml
+Endpoint: http://localhost:1234/v1/chat/completions
+Model: your-model-id
+```
+
+### Configuration
 
 All settings live in `BepInEx/config/LlmTranslateOffline.yaml`, generated automatically
 on first run. See [`examples/LlmTranslateOffline.example.yaml`](examples/LlmTranslateOffline.example.yaml)
@@ -62,7 +97,7 @@ for the full file with comments.
 | `Endpoint` | `http://localhost:1234/v1/chat/completions` | Chat-completions URL. LM Studio default shown; Ollama's OpenAI-compatible default is `http://localhost:11434/v1/chat/completions`. |
 | `ApiKey` | *(empty)* | Sent as `Authorization: Bearer <ApiKey>` when non-empty. |
 | `Model` | `local-model` | Model name/id exactly as your server expects it. |
-| `AlternativeEndpoint` / `AlternativeApiKey` / `AlternativeModel` | *(empty)* | Optional alternative server, tried when the primary is unreachable or fails. Leave `AlternativeEndpoint` empty to disable. Add more with numbered keys (`AlternativeEndpoint2`, etc., contiguous). Named "Alternative" — not "Fallback" — to avoid confusion with `AutoTranslatorConfig.ini`'s own unrelated `FallbackEndpoint` setting, which swaps in a different translator service entirely. |
+| `AlternativeEndpoint` / `AlternativeApiKey` / `AlternativeModel` | *(empty)* | Optional alternative server, tried when the primary is unreachable or fails. Leave `AlternativeEndpoint` empty to disable. Add more with numbered keys (`AlternativeEndpoint2` up to `AlternativeEndpoint5`, contiguous). Named "Alternative" — not "Fallback" — to avoid confusion with `AutoTranslatorConfig.ini`'s own unrelated `FallbackEndpoint` setting, which swaps in a different translator service entirely. |
 | `AlternativeTimeoutSeconds` | `60` | How long to wait for each alternative endpoint before giving up on it. |
 | `Temperature` | `0.3` | Sampling temperature. |
 | `TopP` | `1.0` | Nucleus sampling parameter. |
@@ -73,17 +108,6 @@ for the full file with comments.
 | `UserPromptTemplate` | `{{Input}}` | Sent as the `user` role message. Supports `{{SourceLanguage}}`, `{{DestinationLanguage}}`, `{{Input}}`. |
 
 Restart the game after editing the config to apply changes.
-
-## Building from source
-
-Requires the [.NET SDK](https://dotnet.microsoft.com/download) (works on Linux, macOS,
-and Windows — no Windows-only tooling needed):
-
-```sh
-dotnet build -c Release
-```
-
-The output DLL is written to `bin/Release/XUnity.AutoTranslator.Plugin.LlmTranslateOffline.dll`.
 
 ## FAQ
 
@@ -118,11 +142,6 @@ different marker, it will come through — adjust `SystemPrompt` to suppress it.
   every alternative; they cannot be set per endpoint.
 - Translation quality is entirely your local model's. This plugin only transports text.
 
-## Versioning & Changelog
-
-This project follows [Semantic Versioning](https://semver.org/). See
-[`CHANGELOG.md`](CHANGELOG.md) for a version-by-version history of changes.
-
 ## License
 
 MIT — see [`LICENSE`](LICENSE).
@@ -131,6 +150,4 @@ MIT — see [`LICENSE`](LICENSE).
 
 ### Notes
 
-- Releases are drafted automatically by CI on every push to `main`; the release body is
-  the matching `CHANGELOG.md` section.
-- This project's code, CI, and documentation were developed with the help of AI (Claude).
+Built and maintained with the help of AI.
