@@ -1,32 +1,13 @@
 name: PR check
 on:
   pull_request:
-    types: [opened, synchronize, reopened, closed]
 concurrency:
   group: pr-check-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 permissions:
   contents: read
-env:
-  PROJECT_FILE: XUnity.AutoTranslator.Plugin.LlmTranslateOffline.csproj
-  DOTNET_VERSION: "8.0.x"
 jobs:
+  # Full release build; uploads build-linux-<tree> for build.yml to reuse after
+  # the merge.
   check:
-    if: github.event.action != 'closed'
-    runs-on: ubuntu-latest   # same as the release workflow's Linux job (cache key)
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-
-      - uses: actions/cache@v6
-        with:
-          path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
-          restore-keys: ${{ runner.os }}-nuget-
-
-      # The project has no test project or lint config
-      - name: Build
-        run: dotnet build -c Release "$PROJECT_FILE"
+    uses: ./.github/workflows/ci-build.yml
