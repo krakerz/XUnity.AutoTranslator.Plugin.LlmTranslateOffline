@@ -4,32 +4,79 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-
 permissions:
-  contents: write
-
-env:
-  PROJECT_FILE: XUnity.AutoTranslator.Plugin.LlmTranslateOffline.csproj
-  DOTNET_VERSION: "8.0.x"
-
+  contents: read
 jobs:
-  build:
+  # Looks for a successful PR check run from this repo that built exactly this
+  # tree. Found -> release reuses its artifacts; not found -> build below.
+  find-build:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+      run-id: ${{ steps.lookup.outputs.run-id }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - id: lookup
+        name: Find a reusable PR build
+        if: github.event_name == 'push'   # workflow_dispatch always builds
+        continue-on-error: true           # any API trouble -> fall back to building
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ steps.tree.outputs.tree }}
+          NEEDED: build-linux             # space-separated artifact prefixes the release needs
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          first="${NEEDED%% *}"
+          # Same-repo runs only: a fork PR's run lives in this repo but runs the
+          # fork's workflow file, so it could upload any artifact name.
+          runs=$(gh api "$repo/actions/artifacts?name=$first-$TREE&per_page=100" --jq \
+            '[.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id] | unique | reverse | .[]')
+          for id in $runs; do
+            ok=$(gh api "$repo/actions/runs/$id" --jq \
+              '.event == "pull_request" and .conclusion == "success" and (.path | startswith(".github/workflows/pr-check.yml")) and .head_repository.full_name == .repository.full_name')
+            [ "$ok" = true ] || continue
+            have=$(gh api "$repo/actions/runs/$id/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired == false) | .name]')
+            complete=true
+            for n in $NEEDED; do
+              jq -e --arg n "$n-$TREE" 'any(.[]; . == $n)' <<<"$have" >/dev/null || complete=false
+            done
+            if [ "$complete" = true ]; then
+              echo "::notice::Reusing build from run $id ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id), tree $TREE"
+              echo "run-id=$id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::notice::No reusable PR build for tree $TREE; building"
+
+  build:
+    needs: find-build
+    if: needs.find-build.outputs.run-id == ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-build.yml
+    with:
+      save-cache: true
+
+  release:
+    needs: [find-build, build]
+    if: >-
+      ${{ !cancelled() && needs.find-build.result == 'success' &&
+          (needs.build.result == 'success' ||
+           (needs.build.result == 'skipped' && needs.find-build.outputs.run-id != '')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      PROJECT_FILE: XUnity.AutoTranslator.Plugin.LlmTranslateOffline.csproj
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-
-      - name: Cache NuGet packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
-          restore-keys: ${{ runner.os }}-nuget-
 
       - name: Read version
         id: version
@@ -53,16 +100,29 @@ jobs:
             exit 1
           fi
 
-      - name: Build
-        run: dotnet build -c Release "$PROJECT_FILE"
+      - name: Download the PR build
+        if: needs.find-build.outputs.run-id != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: build-linux-${{ needs.find-build.outputs.tree }}
+          path: bundle
+          run-id: ${{ needs.find-build.outputs.run-id }}
+          github-token: ${{ github.token }}
 
-      - name: Stage release bundle
+      - name: Download this run's build
+        if: needs.find-build.outputs.run-id == ''
+        uses: actions/download-artifact@v8
+        with:
+          name: build-linux-${{ needs.find-build.outputs.tree }}
+          path: bundle
+
+      - name: Check the bundle is there
+        run: test -f bundle/bundle.tar.gz
+
+      - name: Package
         run: |
-          STAGE=staging/LlmTranslateOffline
-          mkdir -p "$STAGE"
-          cp bin/Release/XUnity.AutoTranslator.Plugin.LlmTranslateOffline.dll "$STAGE/"
-          cp examples/LlmTranslateOffline.example.yaml "$STAGE/"
-          cp packaging/INSTALL.txt "$STAGE/"
+          mkdir staging
+          tar -xzf bundle/bundle.tar.gz -C staging
           (cd staging && zip -r "../LlmTranslateOffline-v${{ steps.version.outputs.version }}.zip" LlmTranslateOffline)
 
       - name: Draft release
@@ -73,3 +133,17 @@ jobs:
           name: v${{ steps.version.outputs.version }}
           body_path: release_notes.md
           files: LlmTranslateOffline-v${{ steps.version.outputs.version }}.zip
+
+  # PRs only restore main's cache. When main reused a PR build it compiled
+  # nothing, so refresh the NuGet cache here, but only if its key is missing
+  # (csproj files changed). Not needed by release.
+  warm-cache:
+    needs: find-build
+    if: needs.find-build.outputs.run-id != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-build.yml
+    with:
+      save-cache: true
+      upload: false
+      skip-if-cached: true
